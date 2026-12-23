@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "id": "rac2-proportional-weapon-xp",
+  "name": "Proportional Weapon XP",
+  "version": "0.5.0",
+  "description": "Enemies and bosses award proportional weapon and Nanotech XP on each damaging hit, based on their scaled XP reward and maximum health.",
+  "author": "SavedbyBlood9",
+  "homepage": "https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp",
+  "type": "script",
+  "api": "1.1",
+  "games": { "rac2": ["ntsc", "ntsc2", "pal"] },
+  "multiplayer": "gameplay",
+  "scripts": ["main.luau"],
+  "hooks": [
+    "rac2.combat.get_hit",
+    "rac2.moby.record_death",
+    "rac2.level.load"
+  ],
+  "settings": [
+    {
+      "key": "trace",
+      "name": "XP distribution log",
+      "type": "bool",
+      "default": false,
+      "description": "Log confirmed weapon and Nanotech XP awards on hit and the remaining payouts at death."
+    }
+  ]
+}
