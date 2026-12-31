@@ -2,7 +2,7 @@
   "format": 2,
   "id": "rac2-proportional-weapon-xp",
   "name": "Proportional Weapon XP",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Enemies and bosses award proportional weapon and Nanotech XP on each damaging hit, based on their scaled XP reward and maximum health.",
   "author": "SavedbyBlood9",
   "homepage": "https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp",
@@ -17,6 +17,45 @@
     "rac2.level.load"
   ],
   "settings": [
+    {
+      "key": "no_revisit_reward_change",
+      "name": "Remove Revisit Rewards Change (XP)",
+      "type": "bool",
+      "default": false,
+      "description": "Use the first-visit XP value and scaling curve for returning enemies. Enemies without a first-visit XP value keep their own reward."
+    },
+    {
+      "key": "no_kill_reward_degradation",
+      "name": "Remove Kill Rewards Degradation (XP)",
+      "type": "bool",
+      "default": false,
+      "description": "Use 100% of an enemy's selected XP value regardless of how many times it was killed."
+    },
+    {
+      "key": "no_arena_reward_degradation",
+      "name": "Remove Arena Rewards Degradation (XP)",
+      "type": "bool",
+      "default": false,
+      "description": "Use Item Randomizer's flat XP rewards for ordinary arena enemies, regardless of the challenge's kill count."
+    },
+    {
+      "key": "nanotech_xp_multiplier",
+      "name": "Nanotech XP Multiplier",
+      "type": "int",
+      "default": 100,
+      "min": 20,
+      "max": 600,
+      "description": "Nanotech progression rate in percent. Adjusts the XP required for each Nanotech level."
+    },
+    {
+      "key": "weapon_xp_multiplier",
+      "name": "Weapon XP Multiplier",
+      "type": "int",
+      "default": 100,
+      "min": 30,
+      "max": 600,
+      "description": "Weapon progression rate in percent. Adjusts the XP required for weapon upgrades."
+    },
     {
       "key": "trace",
       "name": "XP distribution log",

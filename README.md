@@ -28,6 +28,20 @@ Damage is tracked in the game's fixed-point units (32 per point). Fractional raw
 
 The game's existing death routine grants XP, bolts and bestiary counts. For an observed ordinary enemy, the mod reconciles the duplicate base weapon and Nanotech awards at death, allowing an XP share for any damage it could not observe. Registered bosses, such as Chainblade and B2 Brawler, use their individually scaled base rewards even during arena challenges. Their original proportional death reward is reconciled across all weapon slots and Ratchet's Nanotech XP to prevent duplicate hit XP, using the stock boss damage weights for any damage the mod did not observe. The pending XP reserve is consumed at death. Ratchet receives the full reserve bonus, while weapons share it according to damage. Ratchet's Nanotech level, weapon upgrades and Challenge Mode purchases follow the game's existing progression logic.
 
+## XP options
+
+The launcher's mod settings include these options, based on [Item Randomizer](https://github.com/OpenRAC/openrac-mods/tree/master/item-randomizer).
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Remove Revisit Rewards Change (XP) | Off | Uses the placed enemy's first-visit XP value and the first-visit scaling curve on revisits. Enemies that only appear on revisits keep their own XP value. |
+| Remove Kill Rewards Degradation (XP) | Off | Uses 100% of the selected XP value after repeat kills. Can be combined with the revisit option. |
+| Remove Arena Rewards Degradation (XP) | Off | Ordinary arena enemies pay fixed rewards of 143, 172 or 386 raw XP depending on the challenge slot. Registered bosses use their individual XP values. |
+| Nanotech XP Multiplier | 100% | 20–600%. Adjusts the XP cost of Nanotech levels. |
+| Weapon XP Multiplier | 100% | 30–600%. Adjusts the XP cost of weapon upgrades. |
+
+The reward options affect both weapon and Nanotech XP. Bolt values, bolt scaling and saved kill counters follow the game's normal rules. If Item Randomizer is also active, use the XP-only toggles here and leave its corresponding bolt-and-XP toggles off to retain normal bolts. The arena setting applies to enemy XP during the challenge. Like Item Randomizer, the multipliers change the XP requirements. At 200%, a requirement costs half as much XP. A changed requirement can affect progression in an existing save, and other mods' custom thresholds take precedence.
+
 ## Debugging
 
 Enable **XP distribution log** in the mod's settings to record hit damage, the current base XP, and the raw XP awarded to each weapon slot and Ratchet, plus any remaining payout at death. OpenRAC's game log can be viewed in the launcher under Help or Logs.
@@ -38,7 +52,7 @@ To try the behavior, damage a durable normal enemy or a boss with two unupgraded
 
 The mod selects the correct guest memory layout from the OpenRAC disc ID at startup. It uses the script SDK's `rac2.combat.get_hit`, `rac2.moby.record_death`, and `rac2.level.load` hooks, available for all three releases. Weapon XP, Ratchet XP, the current level index, scaling tables, arena indices and counters, hero mode, both boss registrations and their damage-weight tables were verified against the retail death routines in each boot executable and all 81 level programs (27 per release). The Moby, hit and health record offsets are shared across these versions.
 
-The script passed 57 mock integration cases per release, executed by the Luau VM (171 cases total). These include immediate weapon and Nanotech payouts before death, overkill, shared Nanotech fractional XP, live repeat-kill and arena scaling, healing, unobserved damage, unknown death attribution, death reserve distribution, level reloads, repeated boss challenges, and both registered boss positions and weapon-weight tables in every level program. Live game combat sessions have yet to be tested. Enemies or bosses with bespoke damage logic may award some or all of their XP at death when the mod cannot confirm their hit damage through the shared health record. If another mod changes the game's death XP in an incompatible manner, weapon reconciliation may also be bypassed.
+The script passed 57 mock hit-XP integration cases per release, plus tests of the new settings individually and in combination. The settings tests cover revisit XP in both campaign modes, repeat kills, high arena kill counts, original bolt fields and counters, and the progression tables in all 81 level programs. Live game combat sessions have yet to be tested. Enemies or bosses with bespoke damage logic may award some or all of their XP at death when the mod cannot confirm their hit damage through the shared health record. If another mod changes the game's death XP in an incompatible manner, weapon reconciliation may also be bypassed.
 
 Technical references:
 

@@ -98,6 +98,16 @@ if openrac.game ~= "rac2" or not layout then return end
 local read = openrac.read
 local write = openrac.write
 local trace = openrac.setting("trace") == true
+local noRevisit = openrac.setting("no_revisit_reward_change") == true
+local noKillDecay = openrac.setting("no_kill_reward_degradation") == true
+local noArenaDecay = openrac.setting("no_arena_reward_degradation") == true
+local function percentSetting(name, minimum)
+    local value = openrac.setting(name)
+    return if type(value) == "number" then math.clamp(math.floor(value), minimum, 600) else 100
+end
+local nanoPercent = percentSetting("nanotech_xp_multiplier", 20)
+local weaponPercent = percentSetting("weapon_xp_multiplier", 30)
+local data = if noRevisit or nanoPercent ~= 100 or weaponPercent ~= 100 then require("xp_data") else nil
 local WEAPON_XP = layout.weaponXP
 local RATCHET_XP = layout.ratchetXP
 local CURRENT_LEVEL = layout.currentLevel
@@ -120,6 +130,33 @@ local arenaIndexes = {
 local records = {}
 local pending = {}
 local deathSerial = 0
+local progressionLevel
+
+local function applyProgression()
+    if nanoPercent == 100 and weaponPercent == 100 then return end
+    local level = read("i32", CURRENT_LEVEL)
+    local tables = data.layouts[openrac.version][level]
+    if not tables or progressionLevel == level then return end
+    progressionLevel = level
+    -- Only adjust stock thresholds. This avoids compounding the multiplier
+    -- on reload and leaves custom progression records alone.
+    if weaponPercent ~= 100 then
+        for slot, threshold in pairs(data.weapon) do
+            local address = tables[1] + slot * 0xE0 + 0x6C
+            if read("i32", address) == threshold then
+                write("i32", address, math.min(65535, math.floor(threshold * 100 / weaponPercent)))
+            end
+        end
+    end
+    if nanoPercent ~= 100 then
+        for step, threshold in ipairs(data.nano) do
+            local address = tables[2] + (step - 1) * 4
+            if read("i16", address) == threshold then
+                write("i16", address, math.min(32767, math.floor(threshold * 100 / nanoPercent)))
+            end
+        end
+    end
+end
 
 local function validPointer(address, size)
     return address >= 0x10000 and address + size <= 0x2000000
@@ -171,6 +208,33 @@ local function bossRegistration(moby, level)
     return nil
 end
 
+local function firstVisitXP(moby, level, uid, current)
+    local entries = data.revisit[level]
+    if not entries then return current end
+    -- Sorted records contain a three-digit UID, then four hex digits each
+    -- for class, first/revisit XP, and first/revisit Challenge Mode XP.
+    local low, high = 0, #entries / 23 - 1
+    while low <= high do
+        local middle = math.floor((low + high) / 2)
+        local start = middle * 23 + 1
+        local entryUid = tonumber(string.sub(entries, start, start + 2), 16)
+        if entryUid < uid then
+            low = middle + 1
+        elseif entryUid > uid then
+            high = middle - 1
+        else
+            local class = tonumber(string.sub(entries, start + 3, start + 6), 16)
+            local first = start + (if read("u8", RATCHET_XP - 2) ~= 0 then 15 else 7)
+            local revisit = tonumber(string.sub(entries, first + 4, first + 7), 16)
+            if read("u16", moby + 0xAA) == class and current == revisit then
+                return tonumber(string.sub(entries, first, first + 3), 16)
+            end
+            return current
+        end
+    end
+    return current
+end
+
 -- SetDeathBits' ordinary XP calculation, using the live tables and counters.
 -- Pending XP is reserved for the normal death routine, where it is consumed.
 local function baseReward(moby, level, boss)
@@ -183,21 +247,70 @@ local function baseReward(moby, level, boss)
 
     local index = read("i32", indexAddress + layout.arenaIndexShift)
     if index >= 0 and index < 19 and not boss then
-        local base = read("i16", layout.arenaBase + index * 2)
+        local baseAddress = layout.arenaBase + index * 2
+        local countAddress = layout.counts + index * 4
+        if noArenaDecay then
+            local reward = if index < 10 then 143 elseif index == 14 or index >= 17 then 172 else 386
+            return reward, baseAddress, reward, countAddress, 0, true
+        end
+        local base = read("i16", baseAddress)
         local cap = read("i16", layout.arenaCap + index * 2)
-        local count = read("i32", layout.counts + index * 4)
+        local count = read("i32", countAddress)
         if base < 0 or cap < 0 or count < 0 then return nil end
         if count * 2 > cap then base = math.floor(base * cap / (count * 2)) end
         return math.max(1, base)
     end
     if index < -1 or index >= 19 or uid >= 0x800 then return nil end
-    local base = read("i16", moby + 0xB6)
-    if base < 0 or (base == 0 and index == -1) then return nil end
+    local baseAddress = moby + 0xB6
+    local originalBase = read("i16", baseAddress)
+    local base = originalBase
     local packed = read("u8", layout.nibbles + level * 0x400 + math.floor(uid / 2))
     local nibble = bit32.band(bit32.rshift(packed, (uid % 2) * 4), 0xF)
-    local tableAddress = if bit32.band(nibble, 8) ~= 0 then layout.scaleB else layout.scaleA
-    local percent = read("u8", tableAddress + bit32.band(nibble, 7))
-    return math.floor(base * percent / 100)
+    local revisit = bit32.band(nibble, 8) ~= 0
+    if noRevisit and revisit then
+        base = firstVisitXP(moby, level, uid, originalBase)
+    end
+    if base < 0 or (base == 0 and index == -1) then return nil end
+    local counter = bit32.band(nibble, 7)
+    local scaleAddress = (if revisit then layout.scaleB else layout.scaleA) + counter
+    local stockPercent = read("u8", scaleAddress)
+    local percent = if noKillDecay then 100
+        elseif noRevisit and revisit then read("u8", layout.scaleA + counter) else stockPercent
+    return math.floor(base * percent / 100),
+        if base ~= originalBase then baseAddress else nil, base,
+        if percent ~= stockPercent then scaleAddress else nil, percent, false
+end
+
+-- Let the stock death routine see the same XP inputs as the hit path. Restore
+-- the temporary fields after the call. The arena counter keeps its real
+-- previous total plus the increment performed by the game.
+local function withRewardOptions(original, moby, level, boss)
+    if not (noRevisit or noKillDecay or noArenaDecay) or not validPointer(moby, 0xB8) then
+        return original
+    end
+    local _, baseAt, base, scaleAt, scale, arena = baseReward(moby, level, boss)
+    if not baseAt and not scaleAt then return original end
+    return function(target, flags, arg)
+        local scaleType = if arena then "i32" else "u8"
+        local oldBase = if baseAt then read("i16", baseAt) else 0
+        local oldScale = if scaleAt then read(scaleType, scaleAt) else 0
+        local uid = read("i16", moby + 0xB2)
+        local class = read("u16", moby + 0xAA)
+        if baseAt then write("i16", baseAt, base) end
+        if scaleAt then write(scaleType, scaleAt, scale) end
+        local ok, err = pcall(original, target, flags, arg)
+        if read("i32", CURRENT_LEVEL) == level then
+            if scaleAt then
+                local value = if arena then oldScale + read("i32", scaleAt) else oldScale
+                write(scaleType, scaleAt, value)
+            end
+            if baseAt and (arena or (read("i16", moby + 0xB2) == uid
+                and read("u16", moby + 0xAA) == class)) and read("i16", baseAt) == base then
+                write("i16", baseAt, oldBase)
+            end
+        end
+        if not ok then error(err, 0) end
+    end
 end
 
 -- A hit-ring read may be only a query, a blocked hit or a cooldown check.
@@ -316,6 +429,7 @@ openrac.hook("rac2.combat.get_hit", function(original, moby, mask, keep)
 end)
 
 openrac.on_frame(function()
+    applyProgression()
     -- An enemy may have no further hit until much later in the level.
     for moby in pairs(pending) do finishHit(moby) end
     -- The Maktar bosses can be returned to idle and reclaimed for a new
@@ -338,7 +452,10 @@ openrac.hook("rac2.level.load", function(original, load, resume)
     records = {}
     pending = {}
     deathSerial += 1
-    return original(load, resume)
+    progressionLevel = nil
+    local result = original(load, resume)
+    applyProgression()
+    return result
 end)
 
 -- The original death reward has already been applied when this runs. Keep
@@ -426,11 +543,12 @@ openrac.hook("rac2.moby.record_death", function(original, moby, flags, arg)
     local record = records[moby]
     discard(moby)
 
+    local level = read("i32", CURRENT_LEVEL)
+    local bossSlot = bossRegistration(moby, level)
+    original = withRewardOptions(original, moby, level, bossSlot ~= nil)
     if not record or record.total <= 0 then
         return original(moby, flags, arg)
     end
-    local level = read("i32", CURRENT_LEVEL)
-    local bossSlot = bossRegistration(moby, level)
     local health = healthRecord(moby, true, bossSlot ~= nil)
     if not sameIdentity(moby, record) or (health and health ~= record.health) then
         return original(moby, flags, arg)
