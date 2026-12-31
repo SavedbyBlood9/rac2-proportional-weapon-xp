@@ -1,8 +1,8 @@
 {
   "format": 2,
   "id": "rac2-proportional-weapon-xp",
-  "name": "Proportional Weapon XP",
-  "version": "0.6.0",
+  "name": "RAC2 XP Mod",
+  "version": "0.6.1",
   "description": "Enemies and bosses award proportional weapon and Nanotech XP on each damaging hit, based on their scaled XP reward and maximum health.",
   "author": "SavedbyBlood9",
   "homepage": "https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp",

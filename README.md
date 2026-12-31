@@ -1,4 +1,4 @@
-# Proportional Weapon XP
+# RAC2 XP Mod
 
 OpenRAC script mod for all three disc releases of Ratchet & Clank: Going Commando supported by the native port.
 
@@ -12,7 +12,7 @@ OpenRAC script mod for all three disc releases of Ratchet & Clank: Going Command
 
 1. In the OpenRAC launcher, select Going Commando and your disc release.
 2. Open **Mods**, choose **Add from a link**, and paste the repository URL below. Alternatively, download the ZIP from the [latest release](https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp/releases/latest) and select it with **Add a mod**.
-3. Enable **Proportional Weapon XP**, turn on the Mods switch under Play, and start the game.
+3. Enable **RAC2 XP Mod**, turn on the Mods switch under Play, and start the game.
 
 ```text
 https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp

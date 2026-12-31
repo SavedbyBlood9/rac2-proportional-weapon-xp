@@ -606,4 +606,4 @@ openrac.hook("rac2.moby.record_death", function(original, moby, flags, arg)
     end
 end)
 
-openrac.log("Proportional Weapon XP enabled for Going Commando (" .. layout.name .. ")")
+openrac.log("RAC2 XP Mod enabled for Going Commando (" .. layout.name .. ")")
