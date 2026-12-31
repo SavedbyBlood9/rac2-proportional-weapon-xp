@@ -6,6 +6,7 @@ local layouts = {
     ntsc = {
         name = "USA v1.01",
         weaponXP = 0x139868, ratchetXP = 0x1A7A0C, currentLevel = 0x1A79F0,
+        quickSelect = 0x1A73B8, itemRecords = 0x139568, owned = 0x1A7AF8,
         heroMode = 0x18C0D4, counts = 0x188610, nibbles = 0x19B4A8,
         scaleA = 0x1A89D8, scaleB = 0x1A89E0, arenaBase = 0x1A8A10, arenaCap = 0x1A89E8,
         arenaIndexShift = 0,
@@ -35,6 +36,7 @@ local layouts = {
     ntsc2 = {
         name = "USA v2.00 (Greatest Hits)",
         weaponXP = 0x139868, ratchetXP = 0x1A7A14, currentLevel = 0x1A79F8,
+        quickSelect = 0x1A73B8, itemRecords = 0x139568, owned = 0x1A7B00,
         heroMode = 0x18C0D4, counts = 0x188610, nibbles = 0x19B4A8,
         scaleA = 0x1A89D8, scaleB = 0x1A89E0, arenaBase = 0x1A8A10, arenaCap = 0x1A89E8,
         arenaIndexShift = 0,
@@ -64,6 +66,7 @@ local layouts = {
     pal = {
         name = "Europe/Australia v1.00 (PAL)",
         weaponXP = 0x1398E8, ratchetXP = 0x1A7A94, currentLevel = 0x1A7A78,
+        quickSelect = 0x1A7438, itemRecords = 0x1395E8, owned = 0x1A7B80,
         heroMode = 0x18C154, counts = 0x188690, nibbles = 0x19B528,
         scaleA = 0x1A8A58, scaleB = 0x1A8A60, arenaBase = 0x1A8A90, arenaCap = 0x1A8A68,
         arenaIndexShift = 0x40,
@@ -107,7 +110,11 @@ local function percentSetting(name, minimum)
 end
 local nanoPercent = percentSetting("nanotech_xp_multiplier", 20)
 local weaponPercent = percentSetting("weapon_xp_multiplier", 30)
-local data = if noRevisit or nanoPercent ~= 100 or weaponPercent ~= 100 then require("xp_data") else nil
+local shareMode = openrac.setting("weapon_xp_share_recipients")
+local shareSetting = openrac.setting("weapon_xp_share_percent")
+local sharePercent = if type(shareSetting) == "number" then math.clamp(math.floor(shareSetting), 0, 100) else 0
+local sharing = sharePercent > 0 and (shareMode == "quick_select" or shareMode == "inventory")
+local data = if noRevisit or nanoPercent ~= 100 or weaponPercent ~= 100 or sharing then require("xp_data") else nil
 local WEAPON_XP = layout.weaponXP
 local RATCHET_XP = layout.ratchetXP
 local CURRENT_LEVEL = layout.currentLevel
@@ -131,6 +138,43 @@ local records = {}
 local pending = {}
 local deathSerial = 0
 local progressionLevel
+local shareFraction = 0
+local shareCursor = 0
+
+-- The base award remains with its source. Split one bonus pool across
+-- distinct owned weapon IDs. The active item record distinguishes weapons
+-- from gadgets, including for upgraded variants.
+local function shareWeaponXP(level, award, sources)
+    local tables = data.layouts[openrac.version][level]
+    if not tables or award <= 0 then return end
+    local recipients, seen = {}, {}
+    local limit = if shareMode == "quick_select" then 8 else SLOT_COUNT
+    for index = 0, limit - 1 do
+        local id = if shareMode == "quick_select" then read("i32", layout.quickSelect + index * 4) else index
+        if id > 0 and id < SLOT_COUNT and not sources[id] and not seen[id]
+            and read("u8", layout.owned + id) ~= 0 then
+            seen[id] = true
+            local record = read("u8", layout.itemRecords + id)
+            if read("i32", tables[1] + record * 0xE0) == 1 then
+                table.insert(recipients, id)
+            end
+        end
+    end
+    local count = #recipients
+    if count == 0 then return end
+    local scaled = award * sharePercent + shareFraction
+    local pool = math.floor(scaled / 100)
+    shareFraction = scaled % 100
+    local each, extra = math.floor(pool / count), pool % count
+    for index, id in ipairs(recipients) do
+        local bonus = each + (if (index - 1 - shareCursor) % count < extra then 1 else 0)
+        if bonus > 0 then
+            local address = WEAPON_XP + id * 4
+            write("i32", address, math.min(2147483647, read("i32", address) + bonus))
+        end
+    end
+    shareCursor = (shareCursor + extra) % count
+end
 
 local function applyProgression()
     if nanoPercent == 100 and weaponPercent == 100 then return end
@@ -379,6 +423,7 @@ local function finishHit(moby, allowDead)
     record.remainders[slot] = numerator % record.maxWeight
     record.weights[slot] = (record.weights[slot] or 0) + weight
     record.total += weight
+    if sharing and award > 0 then shareWeaponXP(level, award, { [slot] = true }) end
 end
 
 openrac.hook("rac2.combat.get_hit", function(original, moby, mask, keep)
@@ -536,14 +581,7 @@ local function settleBossDeath(original, moby, flags, arg, record, level, slot, 
     end
 end
 
-openrac.hook("rac2.moby.record_death", function(original, moby, flags, arg)
-    deathSerial += 1
-    local serial = deathSerial
-    finishHit(moby, true)
-    local record = records[moby]
-    discard(moby)
-
-    local level = read("i32", CURRENT_LEVEL)
+local function processDeath(original, moby, flags, arg, record, level, serial)
     local bossSlot = bossRegistration(moby, level)
     original = withRewardOptions(original, moby, level, bossSlot ~= nil)
     if not record or record.total <= 0 then
@@ -604,6 +642,34 @@ openrac.hook("rac2.moby.record_death", function(original, moby, flags, arg)
         openrac.log(string.format("Enemy %04X death, original %d raw XP: %s",
             record.classId, reward, table.concat(parts, ", ")))
     end
+end
+
+openrac.hook("rac2.moby.record_death", function(original, moby, flags, arg)
+    deathSerial += 1
+    local serial = deathSerial
+    finishHit(moby, true)
+    local record = records[moby]
+    discard(moby)
+    local level = read("i32", CURRENT_LEVEL)
+    if not sharing then return processDeath(original, moby, flags, arg, record, level, serial) end
+
+    -- The lethal hit has already paid and shared its XP. Capture only the
+    -- net weapon payout left by the death routine and its reconciliation.
+    local before = {}
+    for id = 0, SLOT_COUNT - 1 do before[id] = read("i32", WEAPON_XP + id * 4) end
+    local result = processDeath(original, moby, flags, arg, record, level, serial)
+    if deathSerial == serial and read("i32", CURRENT_LEVEL) == level then
+        local award, sources = 0, {}
+        for id = 0, SLOT_COUNT - 1 do
+            local delta = read("i32", WEAPON_XP + id * 4) - before[id]
+            if delta > 0 then
+                award += delta
+                sources[id] = true
+            end
+        end
+        shareWeaponXP(level, award, sources)
+    end
+    return result
 end)
 
 openrac.log("RAC2 XP Mod enabled for Going Commando (" .. layout.name .. ")")

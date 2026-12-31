@@ -39,8 +39,12 @@ The launcher's mod settings include these options, based on [Item Randomizer](ht
 | Remove Arena Rewards Degradation (XP) | Off | Ordinary arena enemies pay fixed rewards of 143, 172 or 386 raw XP depending on the challenge slot. Registered bosses use their individual XP values. |
 | Nanotech XP Multiplier | 100% | 20–600%. Adjusts the XP cost of Nanotech levels. |
 | Weapon XP Multiplier | 100% | 30–600%. Adjusts the XP cost of weapon upgrades. |
+| Shared Weapon XP Recipients | Off | Shares bonus XP among other owned weapons in the game's eight Quick Select slots or Ratchet's full inventory. |
+| Shared Weapon XP Percentage | 0% | 0–100%. Controls the size of the bonus pool divided among the selected weapons. |
 
 The reward options affect both weapon and Nanotech XP. Bolt values, bolt scaling and saved kill counters follow the game's normal rules. If Item Randomizer is also active, use the XP-only toggles here and leave its corresponding bolt-and-XP toggles off to retain normal bolts. The arena setting applies to enemy XP during the challenge. Like Item Randomizer, the multipliers change the XP requirements. At 200%, a requirement costs half as much XP. A changed requirement can affect progression in an existing save, and other mods' custom thresholds take precedence.
+
+With sharing set to 25%, a 100-XP weapon award gives the source weapon its full 100 XP and adds 25 bonus XP split as evenly as possible among the other eligible weapons. With two recipients, their bonuses are 13 and 12. Fractional bonus XP carries over between awards in the current session, and extra whole points rotate among the recipients. A weapon gets at most one share even if it occupies more than one Quick Select slot. Gadgets and unowned items are excluded. Sharing applies to hit XP and any weapon XP still granted at death.
 
 ## Debugging
 

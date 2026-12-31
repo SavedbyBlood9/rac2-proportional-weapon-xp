@@ -2,7 +2,7 @@
   "format": 2,
   "id": "rac2-proportional-weapon-xp",
   "name": "RAC2 XP Mod",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Enemies and bosses award proportional weapon and Nanotech XP on each damaging hit, based on their scaled XP reward and maximum health.",
   "author": "SavedbyBlood9",
   "homepage": "https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp",
@@ -55,6 +55,27 @@
       "min": 30,
       "max": 600,
       "description": "Weapon progression rate in percent. Adjusts the XP required for weapon upgrades."
+    },
+    {
+      "key": "weapon_xp_share_recipients",
+      "name": "Shared Weapon XP Recipients",
+      "type": "choice",
+      "default": "off",
+      "description": "Split bonus weapon XP among other owned weapons from the eight Quick Select slots or Ratchet's full inventory.",
+      "choices": [
+        { "value": "off", "name": "Off" },
+        { "value": "quick_select", "name": "Quick Select" },
+        { "value": "inventory", "name": "All Owned Weapons" }
+      ]
+    },
+    {
+      "key": "weapon_xp_share_percent",
+      "name": "Shared Weapon XP Percentage",
+      "type": "int",
+      "default": 0,
+      "min": 0,
+      "max": 100,
+      "description": "Percentage of each weapon XP award added as one bonus pool and split among the selected recipients."
     },
     {
       "key": "trace",
