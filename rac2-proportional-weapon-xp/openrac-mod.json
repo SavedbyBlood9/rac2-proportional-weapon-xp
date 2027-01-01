@@ -2,7 +2,7 @@
   "format": 2,
   "id": "rac2-proportional-weapon-xp",
   "name": "RAC2 XP Mod",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Enemies and bosses award proportional weapon and Nanotech XP on each damaging hit, based on their scaled XP reward and maximum health.",
   "author": "SavedbyBlood9",
   "homepage": "https://github.com/SavedbyBlood9/rac2-proportional-weapon-xp",
@@ -36,7 +36,7 @@
       "name": "Remove Arena Rewards Degradation (XP)",
       "type": "bool",
       "default": false,
-      "description": "Use Item Randomizer's flat XP rewards for ordinary arena enemies, regardless of the challenge's kill count."
+      "description": "Use a flat XP reward based on local arena data for ordinary arena enemies, regardless of the challenge's kill count."
     },
     {
       "key": "nanotech_xp_multiplier",

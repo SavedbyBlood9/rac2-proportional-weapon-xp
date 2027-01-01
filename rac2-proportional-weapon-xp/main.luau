@@ -114,7 +114,7 @@ local shareMode = openrac.setting("weapon_xp_share_recipients")
 local shareSetting = openrac.setting("weapon_xp_share_percent")
 local sharePercent = if type(shareSetting) == "number" then math.clamp(math.floor(shareSetting), 0, 100) else 0
 local sharing = sharePercent > 0 and (shareMode == "quick_select" or shareMode == "inventory")
-local data = if noRevisit or nanoPercent ~= 100 or weaponPercent ~= 100 or sharing then require("xp_data") else nil
+local levelLayouts = require("layouts")[openrac.version]
 local WEAPON_XP = layout.weaponXP
 local RATCHET_XP = layout.ratchetXP
 local CURRENT_LEVEL = layout.currentLevel
@@ -137,7 +137,8 @@ local arenaIndexes = {
 local records = {}
 local pending = {}
 local deathSerial = 0
-local progressionLevel
+local progression
+local placementXP
 local shareFraction = 0
 local shareCursor = 0
 
@@ -145,7 +146,7 @@ local shareCursor = 0
 -- distinct owned weapon IDs. The active item record distinguishes weapons
 -- from gadgets, including for upgraded variants.
 local function shareWeaponXP(level, award, sources)
-    local tables = data.layouts[openrac.version][level]
+    local tables = levelLayouts[level]
     if not tables or award <= 0 then return end
     local recipients, seen = {}, {}
     local limit = if shareMode == "quick_select" then 8 else SLOT_COUNT
@@ -176,28 +177,44 @@ local function shareWeaponXP(level, award, sources)
     shareCursor = (shareCursor + extra) % count
 end
 
-local function applyProgression()
+local function restoreProgression(level)
+    if progression and progression.level == level then
+        for _, change in ipairs(progression.changes) do
+            if read(change.kind, change.address) == change.scaled then
+                write(change.kind, change.address, change.original)
+            end
+        end
+    end
+    progression = nil
+end
+
+local function applyProgression(level, tables)
     if nanoPercent == 100 and weaponPercent == 100 then return end
-    local level = read("i32", CURRENT_LEVEL)
-    local tables = data.layouts[openrac.version][level]
-    if not tables or progressionLevel == level then return end
-    progressionLevel = level
-    -- Only adjust stock thresholds. This avoids compounding the multiplier
-    -- on reload and leaves custom progression records alone.
+    local changes = {}
+    progression = { level = level, changes = changes }
+    local function adjust(kind, address, original, percent, cap)
+        local scaled = math.clamp(math.floor(original * 100 / percent), 1, cap)
+        if scaled ~= original then
+            write(kind, address, scaled)
+            table.insert(changes, { kind = kind, address = address, original = original, scaled = scaled })
+        end
+    end
     if weaponPercent ~= 100 then
-        for slot, threshold in pairs(data.weapon) do
-            local address = tables[1] + slot * 0xE0 + 0x6C
-            if read("i32", address) == threshold then
-                write("i32", address, math.min(65535, math.floor(threshold * 100 / weaponPercent)))
+        for slot = 0, 118 do
+            local record = tables[1] + slot * 0xE0
+            local nextRecord = read("i16", record + 0x4A)
+            if read("i32", record) == 1 and nextRecord > 0 and nextRecord < 119 then
+                local threshold = read("i32", record + 0x6C)
+                if threshold > 0 then adjust("i32", record + 0x6C, threshold, weaponPercent, 65535) end
             end
         end
     end
     if nanoPercent ~= 100 then
-        for step, threshold in ipairs(data.nano) do
-            local address = tables[2] + (step - 1) * 4
-            if read("i16", address) == threshold then
-                write("i16", address, math.min(32767, math.floor(threshold * 100 / nanoPercent)))
-            end
+        for step = 0, 76 do
+            local address = tables[2] + step * 4
+            local threshold = read("i16", address)
+            if threshold < 0 then break end
+            if threshold > 0 then adjust("i16", address, threshold, nanoPercent, 32767) end
         end
     end
 end
@@ -252,31 +269,79 @@ local function bossRegistration(moby, level)
     return nil
 end
 
-local function firstVisitXP(moby, level, uid, current)
-    local entries = data.revisit[level]
-    if not entries then return current end
-    -- Sorted records contain a three-digit UID, then four hex digits each
-    -- for class, first/revisit XP, and first/revisit Challenge Mode XP.
-    local low, high = 0, #entries / 23 - 1
-    while low <= high do
-        local middle = math.floor((low + high) / 2)
-        local start = middle * 23 + 1
-        local entryUid = tonumber(string.sub(entries, start, start + 2), 16)
-        if entryUid < uid then
-            low = middle + 1
-        elseif entryUid > uid then
-            high = middle - 1
-        else
-            local class = tonumber(string.sub(entries, start + 3, start + 6), 16)
-            local first = start + (if read("u8", RATCHET_XP - 2) ~= 0 then 15 else 7)
-            local revisit = tonumber(string.sub(entries, first + 4, first + 7), 16)
-            if read("u16", moby + 0xAA) == class and current == revisit then
-                return tonumber(string.sub(entries, first, first + 3), 16)
+local PLACEMENT_SIZE = 0x88
+local arenaReferenceClasses = { [2] = 2501, [11] = 3317 }
+local float32 = if noRevisit then buffer.create(4) else nil
+
+local function loadPlacementXP(level, tables)
+    placementXP = nil
+    if not (noRevisit or noArenaDecay) then return end
+    local header = read("u32", tables[3])
+    if not validPointer(header, 0x50) then return end
+    local offset = read("u32", header + 0x4C)
+    local section = header + offset
+    if offset < 0x50 or not validPointer(section, 16) then return end
+    local count = read("u32", section)
+    local first = section + 16
+    if count < 1 or count > 4096 or not validPointer(first, count * PLACEMENT_SIZE)
+        or read("u32", first) ~= PLACEMENT_SIZE
+        or read("u32", first + (count - 1) * PLACEMENT_SIZE) ~= PLACEMENT_SIZE then return end
+    -- The level loader reuses the gameplay buffer before play starts.
+    local rewards = {}
+    local arenaClass = if noArenaDecay then arenaReferenceClasses[level] else nil
+    local arenaXP
+    for p = first, first + (count - 1) * PLACEMENT_SIZE, PLACEMENT_SIZE do
+        local xp = read("i16", p + 0x1C)
+        if xp > 0 then
+            local class = read("i32", p + 0x28)
+            if class == arenaClass and not arenaXP then arenaXP = xp end
+            if noRevisit and bit32.band(read("u32", p + 0xC), 3) == 3 then
+                local uid = read("i32", p + 0x10)
+                local alternate = read("i16", p + 0x20)
+                if uid >= 0 and uid < 0x800 and alternate >= 0 then
+                    local key = class * 2048 + uid
+                    if not rewards[key] then rewards[key] = { xp, alternate } end
+                end
             end
-            return current
         end
     end
+    placementXP = { level = level, rewards = rewards, arenaXP = arenaXP,
+        factor = if tables[4] ~= 0 then read("f32", tables[4]) else 1 }
+end
+
+local function scaleChallengeXP(xp, class, factor)
+    if class == 0x1F4 or class == 0x1F6 or class == 0x1F9 or class == 0x200 then return xp end
+    if not finite(factor) or factor <= 0 then return xp end
+    buffer.writef32(float32, 0, xp * factor)
+    local value = math.floor(buffer.readf32(float32, 0)) % 65536
+    return if value >= 32768 then 32767 else value
+end
+
+local function firstVisitXP(moby, level, uid, current)
+    local placements = placementXP
+    if not placements or placements.level ~= level then return current end
+    local class = read("u16", moby + 0xAA)
+    local row = placements.rewards[class * 2048 + uid]
+    if not row then return current end
+    local first, revisit = row[1], row[2]
+    if read("u8", RATCHET_XP - 2) ~= 0 then
+        first = scaleChallengeXP(first, class, placements.factor)
+        revisit = scaleChallengeXP(revisit, class, placements.factor)
+    end
+    if current == revisit then return first end
     return current
+end
+
+local function fixedArenaXP(level, index, baseAddress)
+    local placements = placementXP
+    if placements and placements.level == level and placements.arenaXP then
+        local rate = if level == 2 then 1
+            elseif index < 10 then 0.37 -- Reduced rate for Joba's first two reward slots.
+            elseif index == 14 or index >= 17 then 4 / 9 -- Timed swarm rate.
+            else 1
+        return math.max(1, math.floor(placements.arenaXP * rate + 0.5))
+    end
+    return math.max(1, read("i16", baseAddress))
 end
 
 -- SetDeathBits' ordinary XP calculation, using the live tables and counters.
@@ -294,7 +359,7 @@ local function baseReward(moby, level, boss)
         local baseAddress = layout.arenaBase + index * 2
         local countAddress = layout.counts + index * 4
         if noArenaDecay then
-            local reward = if index < 10 then 143 elseif index == 14 or index >= 17 then 172 else 386
+            local reward = fixedArenaXP(level, index, baseAddress)
             return reward, baseAddress, reward, countAddress, 0, true
         end
         local base = read("i16", baseAddress)
@@ -474,7 +539,6 @@ openrac.hook("rac2.combat.get_hit", function(original, moby, mask, keep)
 end)
 
 openrac.on_frame(function()
-    applyProgression()
     -- An enemy may have no further hit until much later in the level.
     for moby in pairs(pending) do finishHit(moby) end
     -- The Maktar bosses can be returned to idle and reclaimed for a new
@@ -497,9 +561,15 @@ openrac.hook("rac2.level.load", function(original, load, resume)
     records = {}
     pending = {}
     deathSerial += 1
-    progressionLevel = nil
+    restoreProgression(read("i32", CURRENT_LEVEL))
+    placementXP = nil
     local result = original(load, resume)
-    applyProgression()
+    local level = read("i32", CURRENT_LEVEL)
+    local tables = levelLayouts[level]
+    if tables then
+        loadPlacementXP(level, tables)
+        applyProgression(level, tables)
+    end
     return result
 end)
 
